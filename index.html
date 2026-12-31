@@ -200,11 +200,14 @@ function monthCfg(key){
   var keys=Object.keys(data.months).filter(function(k){return k<key}).sort();
   var prev=keys.length?data.months[keys[keys.length-1]]:null;
   var fixed={};if(prev)for(var f in prev.fixed)fixed[f]=prev.fixed[f];
-  return {inherited:true,m:{budget:prev?prev.budget:3000,fixed:fixed,income:prev?prev.income:0,extraIncome:0,household:prev?prev.household:0,mortgage:prev?prev.mortgage:0,otherExpense:0,otherItems:[],savingRate:prev?prev.savingRate:0,savingFixed:prev?prev.savingFixed:0,u:0}};
+  return {inherited:true,m:{budget:prev?prev.budget:3000,fixed:fixed,income:prev?prev.income:0,extraIncome:0,extraItems:[],household:prev?prev.household:0,mortgage:prev?prev.mortgage:0,otherExpense:0,otherItems:[],savingRate:prev?prev.savingRate:0,savingFixed:prev?prev.savingFixed:0,u:0}};
 }
 function materialize(key){var c=monthCfg(key);if(c.inherited)data.months[key]=JSON.parse(JSON.stringify(c.m));return data.months[key]}
 function entriesOf(prefix){return data.entries.filter(function(e){return e.d.indexOf(prefix)===0})}
-function otherItems(c){if(c.otherItems)return c.otherItems;return (+c.otherExpense)?[{id:'legacy',n:'（Excel 匯入）',a:+c.otherExpense}]:[]}
+function otherItems(c){if(c.otherItems)return c.otherItems;return (+c.otherExpense)?[{id:'legacy',n:'（原有金額）',a:+c.otherExpense}]:[]}
+function extraItems(c){if(c.extraItems)return c.extraItems;return (+c.extraIncome)?[{id:'legacy',n:'（原有金額）',a:+c.extraIncome}]:[]}
+function extraTotal(c){var t=0;extraItems(c).forEach(function(i){t+=(+i.a||0)});return r2(t)}
+function matExtra(key){var m=materialize(key);if(!m.extraItems){m.extraItems=extraItems(m).map(function(i){return {id:i.id==='legacy'?uid():i.id,n:i.n,a:i.a}})}return m}
 function otherTotal(c){var t=0;otherItems(c).forEach(function(i){t+=(+i.a||0)});return r2(t)}
 function matOther(key){var m=materialize(key);if(!m.otherItems){m.otherItems=otherItems(m).map(function(i){return {id:i.id==='legacy'?uid():i.id,n:i.n,a:i.a}})}return m}
 function calc(key){
@@ -213,11 +216,11 @@ function calc(key){
   var own=daily+fixed;var dim=daysIn(key);var t=todayStr();var tk=mkey(t);
   var elapsed=key<tk?dim:(key===tk?+t.slice(8):0);
   var left=key===tk?dim-elapsed+1:(key>tk?dim:0);
-  var totalIncome=(+c.income||0)+(+c.extraIncome||0);
+  var extra=extraTotal(c);var totalIncome=(+c.income||0)+extra;
   var saving=c.savingRate?totalIncome*c.savingRate:(+c.savingFixed||0);
   var othersBudget=totalIncome-(+c.household||0)-(+c.budget||0)-saving-(+c.mortgage||0);
   var extraSaving=totalIncome-(+c.mortgage||0)-(+c.household||0)-own-other-saving;
-  return {c:c,daily:daily,fixed:fixed,own:own,net:(+c.budget||0)-own,avg:elapsed?own/elapsed:0,left:left,totalIncome:totalIncome,saving:saving,othersBudget:othersBudget,other:other,otherNet:othersBudget-other,extraSaving:extraSaving,totalSaving:saving+extraSaving,pct:c.budget?Math.min(100,own/c.budget*100):0};
+  return {c:c,daily:daily,fixed:fixed,own:own,net:(+c.budget||0)-own,avg:elapsed?own/elapsed:0,left:left,totalIncome:totalIncome,saving:saving,othersBudget:othersBudget,extra:extra,other:other,otherNet:othersBudget-other,extraSaving:extraSaving,totalSaving:saving+extraSaving,pct:c.budget?Math.min(100,own/c.budget*100):0};
 }
 
 // ---------- GitHub sync ----------
@@ -378,7 +381,10 @@ function viewMoney(){
   var k=S.month;var c=calc(k);var m=monthCfg(k);
   function inp(f,label){return '<div class="arow"><span>'+label+'</span><input inputmode="decimal" data-mf="'+f+'" value="'+(+m.m[f]||0)+'" aria-label="'+label+'"></div>'}
   var html=monthNav()+kpis(k)+'<div class="two"><div class="card" style="margin-top:0"><h2>收入與分配</h2><div class="alloc">'+
-    inp('income','收入')+inp('extraIncome','額外收入')+
+    inp('income','收入')+
+    '<div class="arow" style="margin-top:6px"><span>額外收入</span><button class="btn ghost small" data-act="addextra">＋ 新增項目</button></div>'+
+    extraItems(m.m).map(function(it){return '<div class="frow"><input class="name" placeholder="項目名稱，例如 Bonus" value="'+esc(it.n)+'" data-xname="'+it.id+'" aria-label="項目名稱"><input class="val" inputmode="decimal" value="'+(+it.a||0)+'" data-xval="'+it.id+'" aria-label="'+esc(it.n||'項目')+' 金額"><button class="icon-btn" data-act="delextra" data-id="'+it.id+'" aria-label="刪除 '+esc(it.n||'項目')+'">'+ICON.x+'</button></div>'}).join('')+
+    '<div class="arow"><span>額外收入合計</span><span class="num">'+money(c.extra)+'</span></div>'+
     '<div class="arow sum"><span>總收入</span><span class="num">'+money(c.totalIncome)+'</span></div>'+
     inp('household','家用')+inp('mortgage','供樓 / 新居')+
     '<div class="arow neg"><span>個人開支</span><span class="num">'+money(-c.own)+'</span></div>'+
@@ -433,6 +439,8 @@ document.addEventListener('click',function(ev){
   else if(act==='addfixed'){var name=prompt('固定開支項目名稱');if(!name)return;var m=materialize(S.month);if(m.fixed[name]==null)m.fixed[name]=0;m.u=Date.now();touch();render()}
   else if(act==='delfixed'){if(!confirm('喺呢個月刪除「'+v+'」？'))return;var m2=materialize(S.month);delete m2.fixed[v];m2.u=Date.now();touch();render()}
   else if(act==='addother'){var mo=matOther(S.month);var nid=uid();mo.otherItems.push({id:nid,n:'',a:0});mo.u=Date.now();touch();render();setTimeout(function(){var el=document.querySelector('[data-oname="'+nid+'"]');el&&el.focus()},30)}
+  else if(act==='addextra'){var me=matExtra(S.month);var xid=uid();me.extraItems.push({id:xid,n:'',a:0});me.u=Date.now();touch();render();setTimeout(function(){var el=document.querySelector('[data-xname="'+xid+'"]');el&&el.focus()},30)}
+  else if(act==='delextra'){var me2=matExtra(S.month);var xi=me2.extraItems.find(function(x){return x.id===id})||(id==='legacy'?me2.extraItems[0]:null);if(!xi)return;if(!confirm('刪除「'+(xi.n||'項目')+'」？'))return;me2.extraItems=me2.extraItems.filter(function(x){return x!==xi});me2.u=Date.now();touch();render()}
   else if(act==='delother'){var mo2=matOther(S.month);var it=mo2.otherItems.find(function(x){return x.id===id||id==='legacy'});if(!it)return;if(!confirm('刪除「'+(it.n||'項目')+'」？'))return;mo2.otherItems=mo2.otherItems.filter(function(x){return x!==it});mo2.u=Date.now();touch();render()}
   else if(act==='key'){var a=$('#fAmt');var st=a.selectionStart==null?a.value.length:a.selectionStart,en=a.selectionEnd==null?st:a.selectionEnd;if(v==='back'){if(st===en&&st>0)st--;a.value=a.value.slice(0,st)+a.value.slice(en);a.setSelectionRange(st,st)}else{a.value=a.value.slice(0,st)+v+a.value.slice(en);a.setSelectionRange(st+1,st+1)}a.focus();updAmtHint()}
   else if(act==='sync'){dirty?push():pull()}
@@ -465,6 +473,7 @@ document.addEventListener('change',function(ev){
   if(el.id==='impFile'&&el.files[0]){var r=new FileReader();r.onload=function(){try{var j=JSON.parse(r.result);if(!j.entries||!j.months)throw 0;if(!confirm('用呢個檔案同現有資料合併？'))return;data=merge(data,j);touch();render();toast('已匯入')}catch(e){toast('檔案格式唔啱')}};r.readAsText(el.files[0]);return}
   var m;
   if(el.dataset.mf){m=materialize(S.month);var f=el.dataset.mf;m[f]=f==='savingRate'?+el.value:(parseAmt(el.value)||0);m.u=Date.now();touch();render()}
+  else if(el.dataset.xval!=null||el.dataset.xname!=null){m=matExtra(S.month);var xid2=el.dataset.xval||el.dataset.xname;var xit=m.extraItems.find(function(x){return x.id===xid2})||(xid2==='legacy'?m.extraItems[0]:null);if(!xit)return;if(el.dataset.xval!=null)xit.a=parseAmt(el.value)||0;else xit.n=el.value.trim();m.u=Date.now();touch();render()}
   else if(el.dataset.oval!=null||el.dataset.oname!=null){m=matOther(S.month);var oid=el.dataset.oval||el.dataset.oname;var item=m.otherItems.find(function(x){return x.id===oid})||m.otherItems.find(function(x){return true&&oid==='legacy'});if(!item)return;if(el.dataset.oval!=null)item.a=parseAmt(el.value)||0;else item.n=el.value.trim();m.u=Date.now();touch();render()}
   else if(el.dataset.fixval!=null){m=materialize(S.month);m.fixed[el.dataset.fixval]=parseAmt(el.value)||0;m.u=Date.now();touch();render()}
   else if(el.dataset.fixname!=null){var old=el.dataset.fixname,nw=el.value.trim();if(!nw||nw===old){el.value=old;return}m=materialize(S.month);var o={};Object.keys(m.fixed).forEach(function(k){o[k===old?nw:k]=m.fixed[k]});m.fixed=o;m.u=Date.now();touch();render()}
